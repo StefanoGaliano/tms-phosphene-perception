@@ -1,6 +1,6 @@
 # tms-phosphene-perception
 
-Code, pre-registration, frozen detectors and results for the paper *TMS-evoked phosphenes carry the
+Code, pre-registration, frozen detectors and results for the paper *TMS-evoked phosphenes carry part of the
 EEG signature of natural visual awareness* (S. Galiano). An EEG detector of natural near-threshold
 seeing is trained on OpenNeuro ds006171, frozen, checked on an independent natural-vision dataset
 (Eklund & Wiens, 2018) and applied without retraining to TMS-evoked phosphenes over occipital

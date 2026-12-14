@@ -1,6 +1,6 @@
 cff-version: 1.2.0
 message: "If you use this software, please cite it as below."
-title: "tms-phosphene-perception: code, pre-registration and frozen detectors for 'TMS-evoked phosphenes carry the EEG signature of natural visual awareness'"
+title: "tms-phosphene-perception: code, pre-registration and frozen detectors for 'TMS-evoked phosphenes carry part of the EEG signature of natural visual awareness'"
 authors:
   - family-names: Galiano
     given-names: Stefano

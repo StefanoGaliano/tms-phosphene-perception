@@ -18,7 +18,9 @@ import pandas as pd
 
 from start_vision.decoding.figures import BAND, ENTITY, GRID, INK, MUTED, SLOTS, _ci, _save, _style
 
-SITE = {"O1": SLOTS[2], "O2": SLOTS[3]}
+# paper: chance drawn dashed so it is not mistaken for the grey range lines
+CHANCE = {"color": MUTED, "lw": 0.8, "ls": (0, (3, 2))}
+SITE = {"O1": SLOTS[2], "O2": SLOTS[3], "P3": SLOTS[2], "P4": SLOTS[3]}
 PHOS, NONE = ENTITY["seen"], ENTITY["unseen"]
 STAGES = (("raw", "Raw"), ("cut", "Pulse cut"), ("decay_ica", "Decay ICA"),
           ("ocular_ica", "Ocular ICA"))
@@ -67,29 +69,60 @@ def f2_artifact_end(qa_dir: Path, recordings: list[str], out: Path) -> Path:
     return _save(fig, out, "F2_artifact_end")
 
 
-def f3_auc(per_rec: pd.DataFrame, h1: pd.Series, out: Path) -> Path:
-    fig, ax = plt.subplots(figsize=(8, 3.2))
-    subs = sorted(per_rec["subject"].unique())
-    xs = {s: i for i, s in enumerate(subs)}
-    ax.axhline(0.5, color=GRID, lw=1)
-    for site, off in (("O1", -0.12), ("O2", 0.12)):
-        g = per_rec[per_rec["site"] == site]
-        ax.scatter([xs[s] + off for s in g["subject"]], g["auc"], color=SITE[site], s=22,
-                   label=f"Site {site}", zorder=3)
-    sm = per_rec.groupby("subject")["auc"].mean()
-    ax.scatter([xs[s] for s in sm.index], sm, marker="_", s=160, color=INK, lw=2,
-               label="Subject mean", zorder=4)
-    ax.axhspan(h1["ci_low"], h1["ci_high"], color=BAND, zorder=0)
-    ax.axhline(h1["mean"], color=INK, lw=1)
-    ax.text(-0.6, h1["ci_high"] + 0.002, f"Group mean {h1['mean']:.3f} (95 % CI band)",
-            fontsize=7, color=INK, ha="left")
-    ax.set_xticks(range(len(subs)), subs, fontsize=7)
-    ax.set_xlabel("Subject", fontsize=8, color=MUTED)
-    ax.set_ylabel("AUC, phosphene vs none", fontsize=8, color=MUTED)
-    ax.legend(fontsize=7, frameon=False, ncol=3, loc="lower left")
+def f3_auc(per_rec: pd.DataFrame, h1: pd.Series, out: Path,
+           figsize: tuple[float, float] | None = None, thin: bool = False,
+           out_name: str = "F3_auc_per_recording", label_color: str | None = None) -> Path:
+    """Subjects sorted by mean AUC: mean dot, O1-O2 span, group mean + 95 % CI on top.
+
+    figsize/thin: the paper passes its print size and thin lines (scripts/paper_figures.py).
+    """
+    sm = per_rec.groupby("subject")["auc"].agg(["mean", "min", "max"]).sort_values("mean")
+    site = per_rec.pivot(index="subject", columns="site", values="auc")
+    n = len(sm)
+    fig, ax = plt.subplots(figsize=figsize or (4.6, 0.2 * n + 1.4))
+    ax.axvline(0.5, **(CHANCE if thin else {"color": GRID, "lw": 1}), zorder=0)
+    ax.axvspan(h1["ci_low"], h1["ci_high"], color=BAND, zorder=0)
+    seen: set[str] = set()  # one legend entry per site
+    for y, (sub, r) in enumerate(sm.iterrows()):
+        ax.hlines(y, r["min"], r["max"], color=GRID, lw=1 if thin else 2, zorder=1)
+        for st in [s for s in ("O1", "O2", "P3", "P4") if s in site.columns]:
+            if st in site.columns and pd.notna(site.loc[sub, st]):
+                ax.scatter(site.loc[sub, st], y, color=SITE[st], s=10 if thin else 14, zorder=2,
+                           label=None if st in seen else f"Site {st}")
+                seen.add(st)
+        above = r["mean"] > 0.5
+        ax.scatter(r["mean"], y, s=10 if thin else 34, zorder=3, color=INK if above else "white",
+                   edgecolor=INK, lw=0.8 if thin else 1.2,
+                   label=("Subject mean" if y == 0 else None))
+    yg = n + 0.8
+    ax.hlines(yg, h1["ci_low"], h1["ci_high"], color=INK, lw=1.2 if thin else 2.5)
+    ax.scatter(h1["mean"], yg, marker="D", s=16 if thin else 40, color=INK, zorder=3)
+    tag = "" if thin else "Group "  # paper: the row is already labelled "Group"
+    ax.text(h1["ci_high"] + 0.004, yg, f"{tag}{h1['mean']:.3f} [{h1['ci_low']:.3f}, "
+            f"{h1['ci_high']:.3f}]", fontsize=7, color=INK, va="center")
+    ax.set_yticks(list(range(n)) + [yg], [f"sub-{s}" for s in sm.index] + ["Group"],
+                  fontsize=6 if thin else 7)
+    ax.set_ylim(-0.8, yg + 0.8)
+    ax.set_xlabel("AUC, phosphene vs none" if thin else
+                  "AUC, phosphene vs none (filled: subject mean > 0.5)", fontsize=8,
+                  color=MUTED)
+    if thin:  # explicit handles: same marker size as the plotted dots
+        from matplotlib.lines import Line2D
+        hs = [Line2D([], [], ls="", marker="o", ms=3.2, color=SITE[s], label=f"Site {s}")
+              for s in ("O1", "O2", "P3", "P4") if s in site.columns]
+        hs.append(Line2D([], [], ls="", marker="o", ms=3.2, mfc="white", mec=INK, mew=0.8,
+                         label="Subject mean"))
+        ax.legend(handles=hs, fontsize=7, frameon=False, loc="lower right",
+                  bbox_to_anchor=(1.06, 0.0), handletextpad=0.2)
+        ax.set_xlim(right=max(ax.get_xlim()[1], h1["ci_high"] + 0.17))  # room for group label
+    else:
+        ax.legend(fontsize=7, frameon=False, loc="lower right")
     _style(ax)
     fig.tight_layout()
-    return _save(fig, out, "F3_auc_per_recording")
+    if label_color:  # paper Figure 3: axis titles in black
+        ax.xaxis.label.set_color(label_color)
+        ax.yaxis.label.set_color(label_color)
+    return _save(fig, out, out_name)
 
 
 def f4_calibration(scores: pd.DataFrame, bins: pd.DataFrame, out: Path) -> Path:
@@ -116,31 +149,73 @@ def f4_calibration(scores: pd.DataFrame, bins: pd.DataFrame, out: Path) -> Path:
     return _save(fig, out, "F4_pseen_calibration")
 
 
-def f5_controls(t2: pd.DataFrame, t3: pd.DataFrame, out: Path) -> Path:
-    rows = [("H1 primary", t2[t2["test"] == "H1 primary"].iloc[0])]
-    for name in ("R1 motor channels removed", "R4a early bins only (< 0.30 s)",
-                 "E1 follow-up: H1 on trials with HEOG step < 16 uV",
-                 "A1 H1 with P(seen) residualized on alpha", "R5 C3-C4 alone", "E1 HEOG alone",
-                 "E1 VEOG alone", "A1 prestim alpha alone"):
-        m = t3[t3["control"] == name]
-        if len(m):
-            rows.append((name, m.iloc[0]))
-    fig, ax = plt.subplots(figsize=(7, 0.42 * len(rows) + 0.8))
-    for i, (name, r) in enumerate(rows):
-        y = len(rows) - 1 - i
-        has_ci = "ci_low" in r and pd.notna(r.get("ci_low"))
-        if has_ci:
-            ax.hlines(y, r["ci_low"], r["ci_high"], color=INK if i == 0 else SLOTS[0], lw=2)
-        ax.scatter(r["mean"], y, color=INK if i == 0 else SLOTS[0], s=30, zorder=3)
-        ax.text(0.425, y, name, fontsize=7, color=INK, va="center", ha="left")
-    ax.axvline(0.5, color=GRID, lw=1)
-    ax.set_xlim(0.42, 0.58)
-    ax.set_yticks([])
-    ax.set_xlabel("AUC (dots: mean over subjects; lines: 95 % CI where tested)", fontsize=8,
-                  color=MUTED)
+_SHORT = {"Primary (H1)": "Primary", "Motor channels removed": "No motor channels",
+          "Early bins only (< 0.30 s)": "Early bins (< 300 ms)",
+          "Trials with HEOG step < 16 \u00b5V": "HEOG < 16 \u00b5V",
+          "P(seen) residualized on alpha": "Alpha residualized",
+          "C3\u2013C4 (motor)": "C3\u2013C4", "Prestimulus alpha": "Alpha"}
+
+
+def f5_controls(t2: pd.DataFrame, t3: pd.DataFrame, out: Path,
+                per_rec: pd.DataFrame | None = None,
+                figsize: tuple[float, float] | None = None, thin: bool = False,
+                out_name: str = "F5_controls", label_color: str | None = None) -> Path:
+    """Two groups: the detector under each control (should stay > 0.5) and the confound
+    signal alone (should sit at 0.5). Missing CIs come from subject means of per_rec."""
+    from scipy import stats as sps
+    detector = [("Primary (H1)", "H1 primary", None),
+                ("Motor channels removed", "R1 motor channels removed", None),
+                ("Early bins only (< 0.30 s)", "R4a early bins only (< 0.30 s)", None),
+                ("Trials with HEOG step < 16 \u00b5V", "E1 follow-up: H1 on trials with HEOG step < 16 uV", None),
+                ("P(seen) residualized on alpha", "A1 H1 with P(seen) residualized on alpha", None)]
+    alone = [("C3\u2013C4 (motor)", "R5 C3-C4 alone", "auc_c3c4"),
+             ("HEOG", "E1 HEOG alone", "auc_heog"),
+             ("VEOG", "E1 VEOG alone", "auc_veog"),
+             ("Prestimulus alpha", "A1 prestim alpha alone", "auc_alpha_log10")]
+
+    def row(key: str, col: str | None) -> tuple[float, float, float]:
+        src = t2[t2["test"] == key] if key == "H1 primary" else t3[t3["control"] == key]
+        r = src.iloc[0]
+        lo, hi = r.get("ci_low"), r.get("ci_high")
+        if (pd.isna(lo) or pd.isna(hi)) and col is not None and per_rec is not None:
+            v = per_rec.groupby("subject")[col].mean().to_numpy()
+            h = sps.t.ppf(0.975, len(v) - 1) * v.std(ddof=1) / np.sqrt(len(v))
+            return float(v.mean()), float(v.mean() - h), float(v.mean() + h)
+        return float(r["mean"]), float(lo), float(hi)
+
+    groups = (("Detector under controls", detector, SLOTS[0]),
+              ("Confound signal alone", alone, MUTED))
+    fig, ax = plt.subplots(figsize=figsize or (4.6, 3.6))
+    y, ticks, labels = 0.0, [], []
+    for gi, (title, items, col) in enumerate(groups):
+        top = y
+        for name, key, pc in items:
+            m, lo, hi = row(key, pc)
+            c = INK if key == "H1 primary" else col
+            ax.hlines(-y, lo, hi, color=c, lw=1 if thin else 2)
+            ax.scatter(m, -y, color=c, s=12 if thin else 28, zorder=3)
+            ticks.append(-y)
+            labels.append(name)
+            y += 1
+        ax.axhspan(-(y - 0.5), -(top - 0.5), color=BAND if gi == 1 else "white", zorder=0)
+        ax.text(-0.04 if thin else 1.0, -(top - 0.75), title, fontsize=7.5, color=INK,
+                weight="normal" if thin else "bold",
+                style="italic" if thin else "normal",  # paper: headings set apart, same weight
+                va="bottom", ha="right", transform=ax.get_yaxis_transform())
+        y += 1.3 if thin else 0.9
+    ax.axvline(0.5, **(CHANCE if thin else {"color": GRID, "lw": 1}), zorder=1)
+    ax.set_xlim(0.42, 0.57)
+    ax.set_ylim(-(y - 0.6), 1.0)
+    if thin:  # paper: short labels so the plot keeps its width
+        labels = [_SHORT.get(x, x) for x in labels]
+    ax.set_yticks(ticks, labels, fontsize=6.5 if thin else 7)
+    ax.set_xlabel("AUC (mean, 95 % CI)", fontsize=8, color=MUTED)
     _style(ax)
     fig.tight_layout()
-    return _save(fig, out, "F5_controls")
+    if label_color:  # paper Figure 3: axis titles in black
+        ax.xaxis.label.set_color(label_color)
+        ax.yaxis.label.set_color(label_color)
+    return _save(fig, out, out_name)
 
 
 def f6_r3(r3: pd.DataFrame, out: Path) -> Path:
@@ -242,7 +317,7 @@ def make_all(root: Path, pipeline: str = "primary") -> list[Path]:
     paths = [f1_cleaning(qa, recs_all, out), f2_artifact_end(qa, recs_all, out),
              f3_auc(per, t2[t2["test"] == "H1 primary"].iloc[0], out),
              f4_calibration(scores, pd.read_csv(res / f"s4_bins_{pipeline}.tsv", sep="\t"), out),
-             f5_controls(t2, t3, out),
+             f5_controls(t2, t3, out, per),
              f6_r3(pd.read_csv(res / f"r3_{pipeline}.tsv", sep="\t"), out),
              f7_erps(curves, pd.read_csv(res / f"s6_clusters_{pipeline}.tsv", sep="\t"), out),
              f8_s8(curves, pd.read_csv(res / f"s8_clusters_{pipeline}.tsv", sep="\t"), out)]

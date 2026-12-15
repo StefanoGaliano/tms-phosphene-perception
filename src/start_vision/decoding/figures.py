@@ -85,9 +85,10 @@ def _dodge(ys: Sequence[float], gap: float) -> list[float]:
 
 def series_panel(ax: Axes, times: np.ndarray, curves: Mapping[str, np.ndarray],
                  masks: Mapping[str, np.ndarray] | None = None, ylabel: str = "AUC",
-                 chance: float = 0.5) -> None:
+                 chance: float = 0.5, lw: float = 2, bar_lw: float = 3) -> None:
     """Group mean ± 95 % CI per series (rows = subjects), significant samples as a bar under
-    the curves, chance line, legend (no direct labels)."""
+    the curves, chance line, legend (no direct labels). lw/bar_lw: curve and cluster-bar
+    widths (the paper passes thinner ones)."""
     _style(ax)
     t = times * 1000
     ax.axhline(chance, color=GRID, lw=1, zorder=0)
@@ -98,26 +99,33 @@ def series_panel(ax: Axes, times: np.ndarray, curves: Mapping[str, np.ndarray],
         m, h = _ci(a)
         c = _color(name, i)
         ax.fill_between(t, m - h, m + h, color=c, alpha=0.15, lw=0)
-        ax.plot(t, m, color=c, lw=2, label=f"{name[:1].upper() + name[1:]} (N = {len(a)})")
+        ax.plot(t, m, color=c, lw=lw, label=f"{name[:1].upper() + name[1:]} (N = {len(a)})")
         lo_all.append((m - h).min())
     if masks:
         y0 = min(min(lo_all), chance) - 0.01
         for i, (name, mk) in enumerate(masks.items()):
             yy = y0 - 0.006 * i
             ax.plot(np.where(mk, t, np.nan), np.full_like(t, yy), color=_color(name, i),
-                    lw=3, solid_capstyle="butt")
+                    lw=bar_lw, solid_capstyle="butt")
     ax.set_xlabel("Time from onset (ms)", fontsize=8, color=MUTED)
     ax.set_ylabel(ylabel, fontsize=8, color=MUTED)
     ax.legend(fontsize=7, frameon=False, loc="upper left")
 
 
 def f1_sliding(times: np.ndarray, auc: Mapping[str, np.ndarray],
-               masks: Mapping[str, np.ndarray], out: Path) -> Path:
-    """F1: within-subject AUC(t) per scope (pooled + tasks), clusters as bars."""
-    fig, ax = plt.subplots(figsize=(8, 4), facecolor=SURFACE)
-    series_panel(ax, times, auc, masks)
-    ax.set_title("F1  Within-subject decoding of seen vs unseen (bars: significant clusters)",
-                 fontsize=9, color=INK, loc="left")
+               masks: Mapping[str, np.ndarray], out: Path,
+               figsize: tuple[float, float] = (8, 4), title: str | None = None,
+               thin: bool = False) -> Path:
+    """F1: within-subject AUC(t) per scope (pooled + tasks), clusters as bars.
+
+    figsize/title/thin: the paper passes its print size, a short title and thin lines
+    (scripts/paper_figures.py).
+    """
+    fig, ax = plt.subplots(figsize=figsize, facecolor=SURFACE)
+    series_panel(ax, times, auc, masks, **(_THIN if thin else {}))
+    if title is None:
+        title = "F1  Within-subject decoding of seen vs unseen (bars: significant clusters)"
+    ax.set_title(title, fontsize=8 if thin else 9, color=INK, loc="left")
     fig.tight_layout()
     return _save(fig, out, "F1_sliding")
 
@@ -195,25 +203,55 @@ def f7_paired(table: pd.DataFrame, columns: Sequence[str], out: Path) -> Path:
     return _save(fig, out, "F7_alpha")
 
 
+_THIN = {"lw": 1.1, "bar_lw": 2}  # paper line widths for series_panel
+
+
+def _loso_subjects(ax: Axes, window_auc: pd.DataFrame, thin: bool = False) -> None:
+    """Per-subject held-out window AUC (sorted) with the group mean and 95 % CI."""
+    _style(ax)
+    w = window_auc.sort_values("auc", ignore_index=True)
+    ax.axhline(0.5, color=GRID, lw=1, zorder=0)
+    ax.scatter(np.arange(len(w)), w["auc"], s=8 if thin else 18, color=MUTED, zorder=2)
+    r = stats.window_test(w["auc"].to_numpy())
+    ax.axhspan(r["ci_low"], r["ci_high"], color=BAND, zorder=0)
+    ax.axhline(r["mean"], color=INK, lw=1.0 if thin else 1.5)
+    ax.text(len(w) - 1, 0.5 + 0.008, f"Mean {r['mean']:.3f}\n[{r['ci_low']:.3f}, "
+            f"{r['ci_high']:.3f}]", fontsize=7, color=INK, va="bottom", ha="right")
+    ax.set_xticks([])
+    ax.set_xlabel("Subjects (sorted)", fontsize=8, color=MUTED)
+    ax.set_ylabel("Held-out window AUC", fontsize=8, color=MUTED)
+
+
 def f8_loso(times: np.ndarray, auc: np.ndarray, mask: np.ndarray, window_auc: pd.DataFrame,
-            out: Path) -> Path:
-    """F8: LOSO held-out AUC(t) and per-subject window AUC (sorted) with the group CI."""
-    fig, (a1, a2) = plt.subplots(1, 2, figsize=(11, 3.8), facecolor=SURFACE,
+            out: Path, figsize: tuple[float, float] = (11, 3.8),
+            title: str | None = None,
+            subjects_figsize: tuple[float, float] | None = None, thin: bool = False,
+            subjects_title: str | None = None) -> Path:
+    """F8: LOSO held-out AUC(t) and per-subject window AUC (sorted) with the group CI.
+
+    figsize/title: the paper passes its print size and a short title (scripts/paper_figures.py).
+    subjects_figsize: if given, the per-subject panel is saved on its own as F8_loso_subjects
+    at that size and F8_loso holds only the AUC(t) panel (paper layout); default: one figure.
+    """
+    ttl = "F8  Leave-one-subject-out AUC(t)" if title is None else title
+    if subjects_figsize is not None:
+        fig, a1 = plt.subplots(figsize=figsize, facecolor=SURFACE)
+        series_panel(a1, times, {"pooled": auc}, {"pooled": mask}, **(_THIN if thin else {}))
+        a1.set_title(ttl, fontsize=8 if thin else 9, color=INK, loc="left")
+        fig.tight_layout()
+        path = _save(fig, out, "F8_loso")
+        fig, a2 = plt.subplots(figsize=subjects_figsize, facecolor=SURFACE)
+        _loso_subjects(a2, window_auc, thin)
+        if subjects_title is not None:
+            a2.set_title(subjects_title, fontsize=8 if thin else 9, color=INK, loc="left")
+        fig.tight_layout()
+        _save(fig, out, "F8_loso_subjects")
+        return path
+    fig, (a1, a2) = plt.subplots(1, 2, figsize=figsize, facecolor=SURFACE,
                                  gridspec_kw={"width_ratios": [1.6, 1]})
     series_panel(a1, times, {"pooled": auc}, {"pooled": mask})
-    a1.set_title("F8  Leave-one-subject-out AUC(t)", fontsize=9, color=INK, loc="left")
-    _style(a2)
-    w = window_auc.sort_values("auc", ignore_index=True)
-    a2.axhline(0.5, color=GRID, lw=1, zorder=0)
-    a2.scatter(np.arange(len(w)), w["auc"], s=18, color=MUTED, zorder=2)
-    r = stats.window_test(w["auc"].to_numpy())
-    a2.axhspan(r["ci_low"], r["ci_high"], color=BAND, zorder=0)
-    a2.axhline(r["mean"], color=INK, lw=1.5)
-    a2.text(0, r["ci_high"] + 0.006, f"Mean {r['mean']:.3f} [{r['ci_low']:.3f}, "
-            f"{r['ci_high']:.3f}]", fontsize=7, color=INK, va="bottom", ha="left")
-    a2.set_xticks([])
-    a2.set_xlabel("Subjects (sorted)", fontsize=8, color=MUTED)
-    a2.set_ylabel("Held-out window AUC", fontsize=8, color=MUTED)
+    a1.set_title(ttl, fontsize=9, color=INK, loc="left")
+    _loso_subjects(a2, window_auc)
     fig.tight_layout()
     return _save(fig, out, "F8_loso")
 

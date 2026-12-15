@@ -67,15 +67,20 @@ def _roi(ev: mne.Evoked, chans: tuple[str, ...]) -> np.ndarray:
     return np.asarray(e.data.mean(0) * 1e6)
 
 
-def waves(per_subject: dict[str, dict[str, mne.Evoked]], scope: str, out: Path) -> Path:
-    """Grand-average seen/unseen and the difference with a 95 % CI, one column per measure."""
+def waves(per_subject: dict[str, dict[str, mne.Evoked]], scope: str, out: Path,
+          figsize: tuple[float, float] | None = None, compact: bool = False) -> Path:
+    """Grand-average seen/unseen and the difference with a 95 % CI, one column per measure.
+
+    figsize/compact: the paper passes its print size and compact=True (no suptitle, short
+    x label, smaller legend; scripts/paper_figures.py). Defaults keep the report figure.
+    """
     panels = [
         v for v in PANELS.values() if any(v[0] in e and v[1] in e for e in per_subject.values())
     ]
     fig, axes = plt.subplots(
         2,
         len(panels),
-        figsize=(4.6 * len(panels), 6.2),
+        figsize=figsize or (4.6 * len(panels), 6.2),
         squeeze=False,
         sharex=True,
         gridspec_kw={"height_ratios": [1.4, 1]},
@@ -101,28 +106,31 @@ def waves(per_subject: dict[str, dict[str, mne.Evoked]], scope: str, out: Path) 
         top.text(
             (win[0] + win[1]) / 2, 0.98, f"{comp}\n{win[0]}-{win[1]} ms",
             transform=top.get_xaxis_transform(), ha="center", va="top",
-            fontsize=8, color=INK, fontweight="bold",
+            fontsize=7 if compact else 8, color=INK, fontweight="bold",
         )
-        top.plot(t, s.mean(0), color=SEEN, lw=2.5, label="Seen")
-        top.plot(t, u.mean(0), color=UNSEEN, lw=2.5, label="Unseen")
-        top.set_title(f"{title}\nN = {n}", fontsize=9, color=INK, loc="left")
+        top.plot(t, s.mean(0), color=SEEN, lw=1.1 if compact else 2.5, label="Seen")
+        top.plot(t, u.mean(0), color=UNSEEN, lw=1.1 if compact else 2.5, label="Unseen")
+        ttl = title.replace(", ", "\n") if compact else title
+        top.set_title(f"{ttl}\nN = {n}", fontsize=8 if compact else 9, color=INK, loc="left")
         bot.fill_between(t, d.mean(0) - half, d.mean(0) + half, color=GRID, lw=0)
-        bot.plot(t, d.mean(0), color=INK, lw=2)
-        bot.set_xlabel("Time from Gabor onset (ms, photodiode)", fontsize=8, color=MUTED)
+        bot.plot(t, d.mean(0), color=INK, lw=1.1 if compact else 2)
+        bot.set_xlabel("Time from onset (ms)" if compact else
+                       "Time from Gabor onset (ms, photodiode)", fontsize=8, color=MUTED)
         bot.set_xlim(-100, 800)
         if j == 0:
             top.set_ylabel("Amplitude (µV)", fontsize=8, color=MUTED)
             bot.set_ylabel("Seen - unseen (µV)\n(95 % CI)", fontsize=8, color=MUTED)
-    fig.suptitle(
-        f"Phase 1 grand averages, scope: {scope} (violet band: component window; "
-        f"plots low-passed {LOWPASS_HZ:g} Hz)",
-        fontsize=10,
-        color=INK,
-    )
+    if not compact:
+        fig.suptitle(
+            f"Phase 1 grand averages, scope: {scope} (violet band: component window; "
+            f"plots low-passed {LOWPASS_HZ:g} Hz)",
+            fontsize=10,
+            color=INK,
+        )
     handles, labels = axes[0, 0].get_legend_handles_labels()
-    fig.tight_layout(rect=(0, 0, 1, 0.95))
-    fig.legend(handles, labels, loc="upper right", ncol=2, fontsize=11, frameon=False,
-               handlelength=2.5, bbox_to_anchor=(0.995, 0.995))
+    fig.tight_layout(rect=(0, 0, 1, 0.93 if compact else 0.95))
+    fig.legend(handles, labels, loc="upper right", ncol=2, fontsize=8 if compact else 11,
+               frameon=False, handlelength=2.5, bbox_to_anchor=(0.995, 0.995))
     path = out / f"waves_{scope}.png"
     fig.savefig(path, dpi=300, facecolor=SURFACE)
     plt.close(fig)
@@ -182,13 +190,18 @@ def dots(per_subject_tsv: pd.DataFrame, group: pd.DataFrame, scope: str, out: Pa
     return path
 
 
-def topomaps(per_subject: dict[str, dict[str, mne.Evoked]], scope: str, out: Path) -> Path:
-    """Grand-average seen_minus_unseen_m topographies in the VAN and LP windows."""
+def topomaps(per_subject: dict[str, dict[str, mne.Evoked]], scope: str, out: Path,
+             figsize: tuple[float, float] | None = None, compact: bool = False) -> Path:
+    """Grand-average seen_minus_unseen_m topographies in the VAN and LP windows.
+
+    figsize/compact: the paper passes its print size and compact=True (no suptitle, paper
+    font sizes; scripts/paper_figures.py). Defaults keep the report figure.
+    """
     evs = [e["seen_minus_unseen_m"] for e in per_subject.values() if "seen_minus_unseen_m" in e]
     common = [c for c in evs[0].ch_names if all(c in e.ch_names for e in evs)]
     ga = mne.grand_average([e.copy().pick(common) for e in evs])
     ga.pick("eeg")
-    fig, axes = plt.subplots(1, 2, figsize=(7, 3.4), facecolor=SURFACE)
+    fig, axes = plt.subplots(1, 2, figsize=figsize or (7, 3.4), facecolor=SURFACE)
     for ax, (name, win) in zip(
         axes, (("VAN 180-280 ms", (0.18, 0.28)), ("LP 350-550 ms", (0.35, 0.55))), strict=True
     ):
@@ -198,9 +211,14 @@ def topomaps(per_subject: dict[str, dict[str, mne.Evoked]], scope: str, out: Pat
         im, _ = mne.viz.plot_topomap(
             data, ga.info, axes=ax, show=False, cmap="RdBu_r", vlim=(-lim, lim), contours=0
         )
-        ax.set_title(name, fontsize=9, color=INK)
-        fig.colorbar(im, ax=ax, shrink=0.7, label="Amplitude (µV)")
-    fig.suptitle(f"Seen - unseen (matched), scope: {scope}, N = {len(evs)}", fontsize=10, color=INK)
+        ax.set_title(name, fontsize=8 if compact else 9, color=INK)
+        cb = fig.colorbar(im, ax=ax, shrink=0.7, label=None if compact else "Amplitude (µV)")
+        if compact:
+            cb.ax.set_title("µV", fontsize=7, color=MUTED)
+            cb.ax.tick_params(labelsize=7, colors=MUTED)
+    if not compact:
+        fig.suptitle(f"Seen - unseen (matched), scope: {scope}, N = {len(evs)}", fontsize=10,
+                     color=INK)
     path = out / f"topo_{scope}.png"
     fig.savefig(path, dpi=300, facecolor=SURFACE)
     plt.close(fig)

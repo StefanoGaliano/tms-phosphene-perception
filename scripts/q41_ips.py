@@ -164,7 +164,7 @@ def run_analyze() -> None:
         summary[p] = {"n_recordings": len(per), **primary}
         if p != "primary":
             continue
-        t2, t3 = an.tests(per)
+        t2, t3 = an.tests(per, seed=SEED)
         t2 = t2[t2["test"] != "S1 untouched subset"]        # no go/no-go subset here
         t2.to_csv(RES / "t2_tests_primary.tsv", sep="\t", index=False)
         t3.to_csv(RES / "t3_controls_primary.tsv", sep="\t", index=False)

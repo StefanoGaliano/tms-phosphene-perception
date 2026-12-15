@@ -151,54 +151,57 @@ def per_recording(scores: pd.DataFrame, n_perm: int = 2000) -> pd.DataFrame:
     return pd.DataFrame(rows)
 
 
-def tests(per_rec: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame]:
-    """T2 (primary + secondary) and T3 (controls with flags) on included recordings."""
-    h1 = group_one_sided(subject_values(per_rec, "auc"))
+def tests(per_rec: pd.DataFrame, seed: int = 0) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """T2 (primary + secondary) and T3 (controls with flags) on included recordings.
+
+    seed: permutation seed. Default 0 keeps the occipital (cli.py) results; q41_ips.py passes SEED.
+    """
+    h1 = group_one_sided(subject_values(per_rec, "auc"), seed=seed)
     t2 = [{"test": "H1 primary", **h1}]
     sec: list[dict[str, Any]] = []
     untouched = per_rec[~per_rec["recording"].isin(GONOGO_USED)]
     if len(untouched):
         sec.append({"test": "S1 untouched subset",
-                    **group_one_sided(subject_values(untouched, "auc"))})
+                    **group_one_sided(subject_values(untouched, "auc"), seed=seed)})
     for rule in ("theta", "median"):
         sec.append({"test": f"S3 balanced accuracy ({rule})",
-                    **stats.window_test(subject_values(per_rec, f"bacc_{rule}").to_numpy())})
+                    **stats.window_test(subject_values(per_rec, f"bacc_{rule}").to_numpy(), seed=seed)})
     band = per_rec[(per_rec["seen_share"] >= 0.3) & (per_rec["seen_share"] <= 0.7)]
     if len(band):
         sec.append({"test": "S9 seen share 30-70 %",
-                    **group_one_sided(subject_values(band, "auc"))})
+                    **group_one_sided(subject_values(band, "auc"), seed=seed)})
     if sec:
         adj = stats.holm([s["p"] for s in sec])
         for s, a in zip(sec, adj, strict=True):
             s["p_holm"] = float(a)
     t2 += sec
     t3: list[dict[str, Any]] = []
-    nm = group_one_sided(subject_values(per_rec, "auc_no_motor"))
+    nm = group_one_sided(subject_values(per_rec, "auc_no_motor"), seed=seed)
     drop = (h1["mean"] - nm["mean"]) > 0.5 * (h1["mean"] - 0.5)
     t3.append({"control": "R1 motor channels removed", **nm,
                "flag": bool(nm["p"] >= 0.05 or drop)})
     if "rho_c3c4" in per_rec:
         rho = per_rec.groupby("subject")["rho_c3c4"].mean().to_numpy()
-        p = stats._signflip_p(rho, 10_000, 0, tail=1)
+        p = stats._signflip_p(rho, 10_000, seed, tail=1)
         t3.append({"control": "R2 P(seen) vs C3-C4 within class", "n": len(rho),
                    "mean": float(rho.mean()), "p": p, "flag": bool(rho.mean() > 0 and p < 0.05)})
     t3.append({"control": "R4a early bins only (< 0.30 s)",
-               **group_one_sided(subject_values(per_rec, "auc_early")), "flag": None})
+               **group_one_sided(subject_values(per_rec, "auc_early"), seed=seed), "flag": None})
     for c, name in (("c3c4", "R5 C3-C4 alone"), ("heog", "E1 HEOG alone"),
                     ("veog", "E1 VEOG alone"), ("alpha_log10", "A1 prestim alpha alone")):
         col = f"auc_{c}"
         if col in per_rec:
             a = subject_values(per_rec, col).to_numpy()
-            p2 = stats._signflip_p(a - 0.5, 10_000, 0, tail=0)
+            p2 = stats._signflip_p(a - 0.5, 10_000, seed, tail=0)
             t3.append({"control": name, "n": len(a), "mean": float(a.mean()), "p": p2,
                        "flag": bool(p2 < 0.05) if c in ("heog", "veog") else None})
     if "auc_heog_half" in per_rec:
         flagged = any(r["flag"] for r in t3 if str(r["control"]).startswith("E1 ") and r["flag"])
         t3.append({"control": f"E1 follow-up: H1 on trials with HEOG step < {E1_HALF_STEP_UV:g} uV",
-                   **group_one_sided(subject_values(per_rec, "auc_heog_half")),
+                   **group_one_sided(subject_values(per_rec, "auc_heog_half"), seed=seed),
                    "flag": None, "required": flagged})
     if "auc_alpha_residualized" in per_rec:
         t3.append({"control": "A1 H1 with P(seen) residualized on alpha",
-                   **group_one_sided(subject_values(per_rec, "auc_alpha_residualized")),
+                   **group_one_sided(subject_values(per_rec, "auc_alpha_residualized"), seed=seed),
                    "flag": None})
     return pd.DataFrame(t2), pd.DataFrame(t3)

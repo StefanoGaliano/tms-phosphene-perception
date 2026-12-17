@@ -5,7 +5,7 @@ authors:
   - family-names: Galiano
     given-names: Stefano
     orcid: "https://orcid.org/0009-0005-0305-4914"
-version: 1.0.0
+version: 1.0.1
 license: MIT
 repository-code: "https://github.com/StefanoGaliano/tms-phosphene-perception"
 keywords:
